@@ -1,19 +1,20 @@
 ---
 name: wcag-audit
 description: >
-  Audit web pages for WCAG 2.1 AA accessibility compliance using axe-core, Chrome
-  accessibility tree analysis, and manual DOM inspection. Supports single-page audit,
+  Audit web pages for WCAG 2.1 AA accessibility compliance (the standard in the DOJ
+  ADA Title II and HHS Section 504 rules), with a separate WCAG 2.2 readiness check,
+  using axe-core, Chrome accessibility tree analysis, and manual DOM inspection. Supports single-page audit,
   batch crawl of multiple URLs with a rolled-up scorecard, before/after diff to measure
   remediation progress, and tracking spreadsheet export for leadership reporting.
   Use whenever someone asks about accessibility, ADA compliance, WCAG compliance,
-  Section 508, screen reader issues, or says things like "audit this page", "check
+  Section 508, the ADA Title II web rule or its deadlines, screen reader issues, or says things like "audit this page", "check
   these URLs for accessibility", "compare before and after", "track our accessibility
   scores", or references WCAG criteria by number. Also triggers for building accessibility
   QA tools or checking government websites. Requires Claude in Chrome for full audit;
   partial audit available via web_fetch if browser tools are unavailable.
 ---
 
-# WCAG 2.1 AA Accessibility Audit Skill
+# WCAG 2.1 AA Accessibility Audit Skill (with WCAG 2.2 readiness)
 
 ## Overview
 
@@ -34,7 +35,8 @@ reports with specific fix suggestions.
 **The three audit data sources are:**
 
 1. **axe-core automated scan** — Inject the axe-core library into the live page and
-   run it against WCAG 2.0 A/AA, WCAG 2.1 A/AA, and best-practice rules.
+   run it against WCAG 2.0 A/AA, WCAG 2.1 A/AA, WCAG 2.2 A/AA and best-practice
+   rules (axe-core 4.14.1, pinned). Only 2.0/2.1 A/AA failures count toward the score.
 
 2. **Accessibility tree analysis** — Use `read_page` with `filter: "all"` to get the
    Chrome accessibility tree. Reveals missing landmarks, heading hierarchy gaps,
@@ -43,6 +45,26 @@ reports with specific fix suggestions.
 3. **Manual DOM inspection** — Use `javascript_tool` to check for skip links, `lang`
    attribute, images without `alt`, `target="_blank"` links without warnings, form
    inputs without labels, and positive `tabindex` values.
+
+## Standard and Legal Context (read before writing any report)
+
+- **Audit standard: WCAG 2.1 Level AA.** It is the technical standard in both the
+  DOJ ADA Title II rule (state and local governments) and the HHS Section 504 rule.
+  Score, pass/fail and "compliance" language are based on 2.1 AA only.
+- **Current deadlines (checked Dec 2026):** Title II entities with population
+  50,000+ must comply by **April 26, 2027**; smaller entities and special districts
+  by **April 26, 2028** (DOJ Interim Final Rule, April 20, 2026). HHS Section 504
+  recipients with 15+ employees by **May 11, 2027**. The extensions do not pause the
+  general ADA duty, which applies now.
+- **WCAG 2.2** (ISO/IEC 40500:2025) is reported as a separate **readiness** section,
+  never mixed into the 2.1 score. **WCAG 3.0** is still a Working Draft; don't audit
+  against it.
+- When an issue sits in content that may fall under a Title II exception (archived
+  content, pre-deadline PDFs, third-party posts, individualized password-protected
+  documents, old social posts), flag "possible exception: verify" rather than dropping it.
+- Dates and drafts change. Details, exceptions, and links are in
+  `references/legal-and-standards.md`; say in each report when they were last checked,
+  and that the report is not legal advice.
 
 ## CRITICAL: Tool Call Budget Awareness
 
@@ -77,10 +99,11 @@ limits mid-audit, requiring the user to say "continue" repeatedly.
 
 Some government and security-conscious sites (e.g. nist.gov, many federal .gov domains)
 enforce Content Security Policies that block injection of third-party scripts like
-axe-core from cdnjs.cloudflare.com. When this happens:
+axe-core from cdn.jsdelivr.net and cdnjs.cloudflare.com. When this happens:
 
-1. **The combined audit script will catch the error** — the `try/catch` wrapper in
-   the combined batch script returns `{ error: "CDN blocked" }` instead of crashing.
+1. **The combined audit script will catch the error** — it tries jsDelivr, then
+   cdnjs, and if both fail returns `error: "CDN blocked: ..."` with the manual checks
+   still filled in, instead of crashing.
 
 2. **Automatically fall back to quick scan mode.** Run the manual DOM checks script
    (no external CDN dependency) instead. This still catches: missing skip links,
@@ -96,8 +119,8 @@ axe-core from cdnjs.cloudflare.com. When this happens:
    blocks it on the first page, it will block it on all pages. Switch to quick scan
    for the entire batch.
 
-**How to detect CSP blocking:** The combined audit script uses a Promise-based loader.
-If `s.onerror` fires (or the Promise rejects with "CDN blocked"), the CSP is active.
+**How to detect CSP blocking:** the combined result has `error` starting with
+"CDN blocked" and an empty `violations` list.
 You can also check the browser console for CSP violation messages using
 `read_console_messages` with pattern `"content-security-policy|CSP|blocked"`.
 
@@ -105,7 +128,7 @@ You can also check the browser console for CSP violation messages using
 - nist.gov (federal CSP)
 - census.gov (federal CSP)
 - Many other .gov and .mil domains
-- Sites using strict `script-src` directives without `cdnjs.cloudflare.com`
+- Sites using strict `script-src` directives that allow neither CDN
 
 **Alternative for full axe-core audits on CSP-restricted sites:** Suggest the user
 install the axe DevTools browser extension (by Deque), which runs axe-core natively
@@ -171,6 +194,10 @@ Merge findings from all sources, deduplicating where they overlap. For each find
 
 2. **Tag the source**: axe-core, a11y tree, manual, or multiple sources.
 
+   **Tag the bucket** from the combined result: `legal` (WCAG 2.0/2.1 A/AA, scored),
+   `wcag22` (2.2-only, readiness section), `best-practice` (guidance). Treat axe's
+   `incomplete` results as "needs manual review", never as passes.
+
 3. **Map to WCAG criterion**: Include the specific WCAG 2.1 success criterion number
    and level (A, AA, AAA). Common mappings:
    - 1.1.1 Non-text Content (A) — images, icons, media
@@ -181,19 +208,45 @@ Merge findings from all sources, deduplicating where they overlap. For each find
    - 2.4.4 Link Purpose (A) — descriptive link text
    - 3.1.1 Language of Page (A) — lang attribute
    - 4.1.2 Name, Role, Value (A) — form labels, button names, ARIA
+   - 2.5.8 Target Size Minimum (AA, **WCAG 2.2**) — controls under 24×24 px
+   - 2.4.11 Focus Not Obscured (AA, **WCAG 2.2**) — sticky headers covering focus
+
+   Never cite 4.1.1 Parsing as a failure: it was removed in WCAG 2.2 and is treated
+   as always satisfied for HTML.
 
 4. **Write a specific fix suggestion** for each issue. Fixes should be concrete,
    scoped, and prioritized.
+
+### Step 4b: WCAG 2.2 readiness checks (single-page mode only)
+
+axe-core automates little of WCAG 2.2 (mainly `target-size`). After the combined
+audit, use the `manual` signals it returned and, where present, check by hand:
+
+- **2.4.11 Focus Not Obscured** — if `stickyOrFixed` > 0, tab through the page with
+  the `computer` tool and screenshot a few focus stops near the sticky header/footer.
+- **2.5.8 Target Size** — run the Target size detail script for named elements.
+- **2.5.7 Dragging Movements** — if `draggable` > 0 (or maps, sliders, sortable
+  lists), confirm a single-pointer alternative exists.
+- **3.3.8 Accessible Authentication** — if `passwordPasteBlocked` > 0, flag it
+  (blocking paste defeats password managers). Note CAPTCHAs that need puzzle-solving.
+- **3.2.6 Consistent Help** and **3.3.7 Redundant Entry** — batch mode only, by
+  comparing where help/contact links sit across pages; otherwise list as manual.
+
+Report these as "WCAG 2.2 readiness: likely issue / needs review / not applicable".
 
 ### Step 5: Present the report
 
 Present findings using the Visualizer tool as an interactive dashboard with:
 
-- **Summary metrics**: Count of critical, serious, moderate, minor issues + passing
+- **Summary metrics**: Count of critical, serious, moderate, minor issues + passing,
+  plus "needs review" (axe incomplete) and a separate WCAG 2.2 readiness count
+- **Standard banner**: "Audited against WCAG 2.1 AA (ADA Title II standard). Large
+  public entities must comply by April 26, 2027." Adjust to the entity type.
 - **Category filters**: Buttons to filter by category
 - **Issue cards**: Title, severity badge, source badge(s), WCAG criterion, description,
   affected elements, and fix suggestion
-- **Methodology footer**: Note the audit sources and their scope
+- **Methodology footer**: audit sources, axe-core version from `axeVersion`, date,
+  and "not legal advice"
 
 Use severity colors:
 - Critical: `var(--color-background-danger)` / `var(--color-text-danger)`
@@ -210,13 +263,16 @@ Use source badges:
 
 Always note these limitations:
 
-1. **Automated tools catch ~30-40% of WCAG issues**. The remaining issues require
-   human judgment.
+1. **Automated tools catch only part of WCAG issues** (commonly cited as 30-40% of
+   criteria; Deque's data puts it higher by issue volume). The rest need human
+   judgment, and most new WCAG 2.2 criteria can't be fully automated.
 2. **Color contrast measurements** depend on computed styles and may not account for
    background images, gradients, or dynamic state changes.
 3. **Keyboard navigation** should be manually tested by tabbing through the page.
 4. **Screen reader testing** with actual assistive technology is essential.
-5. **PDF and embedded content** accessibility requires separate audits.
+5. **PDF and embedded content** accessibility requires separate audits. Under Title II,
+   PDFs posted before the compliance date may be exempt unless people still use them
+   to apply for or take part in a service (forms, applications, current notices).
 
 ## Handling Common Platforms
 
@@ -233,6 +289,16 @@ Always note these limitations:
 
 - Check theme-generated markup for heading hierarchy
 - Plugin-generated forms often lack proper labels
+
+### Revize, Granicus and other government CMSs
+
+- Global header, mega-menu, alert banners and footer come from the template — group
+  their findings as template-level, fixed once by the vendor or site admin.
+- Third-party embeds (agenda/meeting portals, payment, GIS viewers, permitting
+  portals) are often iframes from another vendor. Audit the iframe source URL
+  separately and note that under Title II the entity is still responsible for
+  content provided through contracts.
+- Cookie and translation widgets often add unlabeled controls; report them once.
 
 ### React/SPA
 
@@ -279,6 +345,14 @@ without warnings, positive tabindex, lang attribute.
 Quick scan does NOT catch: color contrast ratios, ARIA attribute misuse, list structure
 violations, or other axe-core-only rules. Note these gaps in the report.
 
+### Choosing pages (WCAG-EM 2.0)
+
+When the user asks for a site-wide picture rather than specific URLs, pick the sample
+the way W3C's WCAG-EM 2.0 recommends: the home page, one page per distinct template
+(department landing, news item, event, form page, search results), the most-used
+service pages (pay, apply, report a problem), and at least one page with a form and
+one with a table or map. Say which templates the sample covers.
+
 ### Batch workflow
 
 1. **Collect the URL list** (1 tool call). Use `javascript_tool` to extract internal
@@ -298,7 +372,8 @@ violations, or other axe-core-only rules. Note these gaps in the report.
 2. **Audit each page** (2 tool calls per page). For each URL:
    - `navigate` to the page (1 tool call)
    - Run the **Combined Batch Audit** script from `references/axe-core-scripts.md`
-     (1 tool call) — this loads axe, runs scan, runs manual checks, returns JSON
+     (1 tool call) — this loads axe, runs scan, runs manual checks, returns JSON.
+     If it returns `error`, switch the rest of the batch to the Quick Scan Script.
    - Store results in conversation context (no tool call needed)
    - Report brief progress inline: "Audited 3/5 pages..."
 
@@ -336,6 +411,9 @@ violations, or other axe-core-only rules. Note these gaps in the report.
 - Subtract 3 per moderate violation type
 - Subtract 1 per minor violation type
 - Floor at 0
+- Count only `bucket: "legal"` violations (WCAG 2.0/2.1 A/AA). Best-practice-only
+  violations subtract 1 each regardless of impact. WCAG 2.2-only violations do not
+  change the score; show them as a separate readiness count.
 
 Score interpretation:
 - 90-100: Good (minor issues only)
@@ -373,6 +451,8 @@ Compare two audit runs of the same page to measure remediation progress.
    - **New**: in current, NOT in baseline → red
    - **Persisting**: in both → amber
    - **Improved**: same ID but fewer affected nodes → blue
+   - If `axeVersion` differs between runs, say so: rule changes can resolve or add
+     issues without any site change.
 4. **Present the diff report** using Visualizer with score change, progress metrics.
 5. **Generate a narrative summary** suitable for pasting into email or report.
 
@@ -385,16 +465,19 @@ Generate an XLSX file that logs accessibility scores per page over time.
 ### Workflow
 
 1. Collect audit data from the current conversation.
-2. Read `/mnt/skills/public/xlsx/SKILL.md` for xlsx creation patterns.
+2. If a Sheets artifact type is available and the user did not ask for an .xlsx
+   file, build it as a Sheet (it exports to .xlsx). Otherwise load the xlsx skill.
 3. Generate the file with these sheets:
 
    **Sheet 1: Score Summary** — URL, title, date, score, severity counts, status
    **Sheet 2: All Issues** — URL, issue ID, severity, WCAG criterion, description,
    fix suggestion, source, scope (template/page), status (open)
    **Sheet 3: Template-Level Issues** (if batch) — issues on 80%+ of pages
-   **Sheet 4: Audit Metadata** — date, tool version, standard, methodology
+   **Sheet 4: Audit Metadata** — date, axe-core version, standard (WCAG 2.1 AA),
+   applicable legal deadline, methodology
+   **WCAG 2.2 readiness** columns or sheet — kept apart from the scored issues
 
-4. Present the file using `present_files`.
+4. Deliver the file (send it to the user, or publish the Sheet).
 
 ---
 
@@ -422,7 +505,10 @@ Copy the `wcag-audit/` directory into the user's skill directory.
 ### For teams
 Share via Google Drive or SharePoint. Note that Claude in Chrome is needed for full audits.
 
-## Quick Reference: WCAG 2.1 AA
+## References
 
-Read `references/wcag-quick-ref.md` for a concise mapping of the most commonly
-violated criteria, their requirements, and typical fix patterns.
+- `references/wcag-quick-ref.md` — most commonly violated WCAG 2.1 AA criteria and
+  the WCAG 2.2 additions, with fix patterns. Consult when writing fixes.
+- `references/axe-core-scripts.md` — the combined audit, quick scan and detail scripts.
+- `references/legal-and-standards.md` — Title II / Section 504 deadlines and
+  exceptions, WCAG version status, WCAG-EM 2.0, and links to official resources.

@@ -1,7 +1,9 @@
 # WCAG 2.1 AA Quick Reference — Common Violations and Fix Patterns
 
 This reference covers the WCAG 2.1 Level A and AA success criteria most frequently
-violated on municipal and government websites. Consult when writing fix suggestions.
+violated on municipal and government websites, plus the WCAG 2.2 additions (at the
+end). Consult when writing fix suggestions. WCAG 2.1 AA is the legal standard in the
+DOJ Title II and HHS Section 504 rules; see `legal-and-standards.md`.
 
 ## Perceivable (Principle 1)
 
@@ -57,6 +59,24 @@ available programmatically.
 **Fix patterns**:
 - Ensure form borders are at least 3:1 against the background
 - Add visible focus indicators with sufficient contrast
+
+### 1.4.10 Reflow (AA) — WCAG 2.1
+**Requirement**: Content works at 320 CSS px wide (400% zoom) without two-way scrolling.
+**Common violations**: fixed-width layouts, data tables and embedded maps that force
+horizontal scrolling of the whole page, mega-menus that don't collapse.
+**Fix patterns**: responsive layout; let wide tables scroll inside their own
+container (`overflow-x:auto` with `tabindex="0"` and a label).
+
+### 1.4.12 Text Spacing (AA) — WCAG 2.1
+**Requirement**: No loss of content when users increase line, paragraph, letter and
+word spacing.
+**Common violations**: fixed-height boxes (cards, buttons, alert banners) that clip text.
+**Fix patterns**: use `min-height` instead of `height`; avoid `overflow:hidden` on text.
+
+### 1.4.13 Content on Hover or Focus (AA) — WCAG 2.1
+**Requirement**: Tooltips and hover menus can be dismissed (Esc), can be hovered
+themselves, and stay until dismissed.
+**Common violations**: mega-menus that close when the pointer moves onto them.
 
 ## Operable (Principle 2)
 
@@ -148,6 +168,54 @@ available programmatically.
 - Custom widgets: Add appropriate `role`, `aria-expanded`, `aria-selected`, etc.
 - Invalid ARIA: Add `role="region"` to elements using `aria-labelledby`, or remove the ARIA attribute
 
+### 4.1.1 Parsing — obsolete
+Removed in WCAG 2.2 and treated as always satisfied for HTML in WCAG 2.0/2.1 (W3C
+errata). Do not report duplicate IDs or malformed markup under 4.1.1; report the real
+effect under 1.3.1 or 4.1.2 instead.
+
+## WCAG 2.2 Additions (readiness — not part of the 2.1 legal standard)
+
+WCAG 2.2 (Oct 2023; ISO/IEC 40500:2025) adds nine criteria; six are at Level A/AA.
+Report these in the separate readiness section.
+
+### 2.4.11 Focus Not Obscured (Minimum) (AA)
+**Requirement**: A focused element is not entirely hidden by author content.
+**Common violations**: sticky headers, cookie banners and chat widgets covering the
+focused link as the user tabs down the page.
+**Fix patterns**: `scroll-padding-top` equal to the sticky header height; make
+cookie banners dismissible and non-overlapping.
+
+### 2.5.7 Dragging Movements (AA)
+**Requirement**: Anything done by dragging can also be done with a single pointer.
+**Common violations**: map panning with no buttons, drag-only sliders, sortable lists.
+**Fix patterns**: add +/- and arrow buttons, click-to-place, or up/down controls.
+
+### 2.5.8 Target Size (Minimum) (AA)
+**Requirement**: Pointer targets are at least 24×24 CSS px, or have enough spacing
+(a 24 px circle around each doesn't overlap another). Inline text links are exempt.
+**Common violations**: social icons, carousel dots, close (×) buttons, pagination,
+tightly packed footer icons.
+**Fix patterns**: `min-width:24px; min-height:24px` or padding; space icons apart.
+
+### 3.2.6 Consistent Help (A)
+**Requirement**: Help mechanisms (contact info, chat, "Contact us" link) that repeat
+across pages appear in the same relative order.
+**Fix patterns**: put help/contact in the shared template header or footer.
+
+### 3.3.7 Redundant Entry (A)
+**Requirement**: Information already entered in the same process is auto-filled or
+selectable, not re-typed (except for security or when it must be re-entered).
+**Common violations**: multi-step permit or license forms asking for the address twice.
+**Fix patterns**: "Same as mailing address" checkbox; carry values between steps.
+
+### 3.3.8 Accessible Authentication (Minimum) (AA)
+**Requirement**: Logins don't rely on a cognitive function test (remembering,
+transcribing, solving puzzles) without an alternative or assistance.
+**Common violations**: password fields that block paste (breaks password managers),
+puzzle CAPTCHAs, OTP fields split into boxes that block paste.
+**Fix patterns**: allow paste and `autocomplete="current-password"` / `"one-time-code"`;
+offer email links, passkeys, or object-recognition CAPTCHAs.
+
 ## Template-Level vs Page-Level Fixes
 
 When reporting fixes, always classify:
@@ -161,6 +229,8 @@ When reporting fixes, always classify:
 - Footer landmark
 - Empty web part zone handling
 - lang attribute on html element
+- Sticky header focus obscuring (2.4.11) and help link placement (3.2.6)
+- Icon and close-button target sizes in shared components (2.5.8)
 
 **Page-level** (fix per page):
 - Image alt text

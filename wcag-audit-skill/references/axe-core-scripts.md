@@ -12,23 +12,52 @@ combined results as JSON. Use this for every page in batch mode.
 
 ```javascript
 (async () => {
-  // Step 1: Load axe-core if not already loaded
-  if (typeof axe === 'undefined') {
-    await new Promise((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.8.4/axe.min.js';
-      s.onload = resolve;
-      s.onerror = reject;
-      document.head.appendChild(s);
-    });
-  }
-
-  // Step 2: Run axe-core scan
-  const axeResults = await axe.run(document, {
-    runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] }
+  const AXE_VERSION = '4.14.1';
+  const CDNS = [
+    'https://cdn.jsdelivr.net/npm/axe-core@' + AXE_VERSION + '/axe.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/axe-core/' + AXE_VERSION + '/axe.min.js'
+  ];
+  const load = src => new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('CDN blocked: ' + src));
+    document.head.appendChild(s);
   });
 
-  // Step 3: Run manual DOM checks
+  // Step 1: Load axe-core if not already loaded (try each CDN once)
+  let axeError = null;
+  if (typeof axe === 'undefined') {
+    for (const src of CDNS) {
+      try { await load(src); axeError = null; break; }
+      catch (e) { axeError = e.message; }
+    }
+  }
+
+  // Step 2: Run axe-core scan (2.0 + 2.1 A/AA, 2.2 A/AA, best practice)
+  let axeResults = null;
+  if (typeof axe !== 'undefined') {
+    try {
+      axeResults = await axe.run(document, {
+        runOnly: { type: 'tag', values: [
+          'wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa',
+          'wcag22a', 'wcag22aa', 'best-practice'
+        ] }
+      });
+    } catch (e) { axeError = 'axe.run failed: ' + e.message; }
+  }
+
+  // Which bucket a violation belongs in:
+  //   'legal'     -> WCAG 2.0/2.1 A/AA: counts toward the score (DOJ/HHS standard)
+  //   'wcag22'    -> only tagged WCAG 2.2: reported as readiness, not scored
+  //   'best-practice' -> neither: reported, scored only as minor guidance
+  const LEGAL = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
+  const bucket = tags =>
+    tags.some(t => LEGAL.includes(t)) ? 'legal'
+    : tags.some(t => t === 'wcag22a' || t === 'wcag22aa') ? 'wcag22'
+    : 'best-practice';
+
+  // Step 3: Run manual DOM checks (no CDN needed, always runs)
   const manual = {
     htmlLang: document.documentElement.getAttribute('lang'),
     h1: !!document.querySelector('h1'),
@@ -59,30 +88,56 @@ combined results as JSON. Use this for every page in batch mode.
         return !l.includes('new tab') && !l.includes('new window');
       }).length,
     positiveTabindex: Array.from(document.querySelectorAll('[tabindex]'))
-      .filter(el => parseInt(el.getAttribute('tabindex')) > 0).length
+      .filter(el => parseInt(el.getAttribute('tabindex')) > 0).length,
+    // WCAG 2.2 signals (candidates for review, not verdicts)
+    stickyOrFixed: Array.from(document.querySelectorAll('header, nav, div, aside, footer'))
+      .filter(el => ['fixed', 'sticky'].includes(getComputedStyle(el).position)).length,
+    passwordPasteBlocked: Array.from(document.querySelectorAll('input[type="password"]'))
+      .filter(i => i.getAttribute('onpaste')).length,
+    draggable: document.querySelectorAll('[draggable="true"]').length
   };
 
   // Step 4: Return combined results as compact JSON
+  // (keep only wcag*/best-practice tags; axe 4.11+ also adds RGAA tags)
   return JSON.stringify({
     url: location.href,
     title: document.title,
-    violations: axeResults.violations.map(v => ({
+    axeVersion: typeof axe !== 'undefined' ? axe.version : null,
+    error: axeResults ? null : (axeError || 'axe-core unavailable'),
+    violations: axeResults ? axeResults.violations.map(v => ({
       id: v.id,
       impact: v.impact,
       nodes: v.nodes.length,
       help: v.help,
+      bucket: bucket(v.tags),
       tags: v.tags.filter(t => t.startsWith('wcag') || t === 'best-practice')
-    })),
-    passes: axeResults.passes.length,
+    })) : [],
+    incomplete: axeResults ? axeResults.incomplete.length : null,
+    passes: axeResults ? axeResults.passes.length : null,
     manual: manual
   });
 })()
 ```
 
+**If `error` is set:** axe-core did not run (usually a Content Security Policy). The
+manual checks in the same result are still valid. Do not retry on other pages of the
+same site; switch to the Quick Scan Script (see Known Issues below).
+
+**Buckets:** only `bucket: "legal"` violations count toward the page score. Report
+`wcag22` violations in a separate "WCAG 2.2 readiness" section. `incomplete` is the
+number of checks axe could not decide (often contrast over images); list them as
+"needs manual review", not as passes.
+
 **Why this works in one call:** The script uses an async IIFE with `await` for both
 axe-core loading and the axe scan. The `javascript_tool` in Claude in Chrome handles
 Promise resolution — when the IIFE returns a Promise, the tool waits for it to resolve
 before returning the result. No separate "wait" or "check if done" call is needed.
+
+**Version pinning:** The script pins axe-core 4.14.1 (latest on npm as of December
+2026) so that before/after diffs compare like with like. Record `axeVersion` from the
+result in every report. When bumping the version, note it in the tracking sheet,
+because rule changes between versions can move issue counts on their own.
+jsDelivr mirrors every npm release immediately; cdnjs can lag, so it is the fallback.
 
 **axe-core caching:** The script checks `typeof axe === 'undefined'` before loading.
 On the first page, it loads from CDN. On subsequent pages in the same tab, if the
@@ -146,7 +201,16 @@ JSON.stringify({
 ## Single-Page Detail Scripts
 
 These scripts are for **single-page mode only** where you want deeper detail on
-specific violation types. Each is a separate tool call.
+specific violation types. Each is a separate tool call. They read
+`window.__axeResults`, so first store the full result in single-page mode by running:
+
+```javascript
+(async () => {
+  window.__axeResults = await axe.run(document, { runOnly: { type: 'tag', values: [
+    'wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22a','wcag22aa','best-practice'] } });
+  return 'stored ' + window.__axeResults.violations.length + ' violations';
+})()
+```
 
 ### Violation detail extraction
 
@@ -177,6 +241,22 @@ if (cc) {
 } else {
   'No color contrast violations found'
 }
+```
+
+### Target size detail (WCAG 2.2, 2.5.8)
+
+Lists interactive elements smaller than 24×24 CSS px. axe's `target-size` rule also
+checks spacing; use this list to confirm and to name the elements in fix suggestions.
+
+```javascript
+Array.from(document.querySelectorAll('a[href], button, input:not([type="hidden"]), select, [role="button"], [role="link"]'))
+  .map(el => ({ el, r: el.getBoundingClientRect() }))
+  .filter(o => o.r.width > 0 && o.r.height > 0 && (o.r.width < 24 || o.r.height < 24))
+  .filter(o => getComputedStyle(o.el).display !== 'inline')  // inline text links are exempt
+  .slice(0, 20)
+  .map(o => (o.el.getAttribute('aria-label') || o.el.textContent || o.el.tagName).trim().substring(0, 40)
+    + ' | ' + Math.round(o.r.width) + 'x' + Math.round(o.r.height))
+  .join('\n') || 'No undersized non-inline targets'
 ```
 
 ### Comprehensive manual DOM checks (detailed version)
@@ -239,9 +319,9 @@ Many government sites enforce Content Security Policies that block third-party s
 injection. Federal .gov domains (nist.gov, usgs.gov, etc.) and security-focused sites
 commonly use strict `script-src` directives that do not include `cdnjs.cloudflare.com`.
 
-**How it manifests:** The combined audit script's `s.onerror` fires, and the Promise
-rejects with "CDN blocked". The script's `try/catch` catches this and returns
-`{ error: "CDN blocked" }` instead of crashing.
+**How it manifests:** Both CDN loads fail, and the combined audit script returns
+`error: "CDN blocked: ..."` with an empty `violations` list and the manual checks
+still filled in. It does not throw.
 
 **What to do:**
 1. Do NOT retry the CDN load on the same site — CSP applies to all pages on the domain
@@ -260,6 +340,18 @@ rejects with "CDN blocked". The script's `try/catch` catches this and returns
 
 **Sites known to block axe-core CDN:** nist.gov, census.gov, many federal .gov and
 .mil domains, sites with strict `script-src 'self'` or nonce-based CSP directives.
+
+### RGAA tags on best-practice rules (axe-core 4.11+)
+axe-core 4.11 added the French RGAA standard to many rules, so some rules tagged
+`best-practice` (for example `region`, `skip-link`) now also carry RGAA tags. Filter
+by `wcag*` and `best-practice` tags as the scripts do; do not treat an RGAA tag as
+a WCAG failure.
+
+### Issue counts change when axe-core changes
+Releases 4.11.1 to 4.14 fixed a number of false positives (notably in `target-size`).
+A before/after diff that spans an axe-core upgrade can show "resolved" issues that
+were never fixed. Compare runs made with the same `axeVersion`, or say in the diff
+that the version changed.
 
 ### Large pages with mega-menus
 Government sites with mega-menus produce very large axe results. The combined script
