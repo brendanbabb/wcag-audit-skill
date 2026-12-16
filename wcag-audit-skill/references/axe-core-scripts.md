@@ -44,6 +44,7 @@ combined results as JSON. Use this for every page in batch mode.
           'wcag22a', 'wcag22aa', 'best-practice'
         ] }
       });
+      window.__axeResults = axeResults;  // kept for the detail scripts below
     } catch (e) { axeError = 'axe.run failed: ' + e.message; }
   }
 
@@ -63,8 +64,11 @@ combined results as JSON. Use this for every page in batch mode.
     h1: !!document.querySelector('h1'),
     headings: Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
       .map(h => h.tagName).join(','),
-    skipLink: !!document.querySelector(
-      'a[href="#main-content"], a[href="#content"], a.skip-link, a.sr-only'),
+    // Skip link: any of the first 5 links that points to an in-page id and says "skip"
+    skipLink: Array.from(document.querySelectorAll('a[href^="#"]')).slice(0, 5)
+      .some(a => /skip/i.test(a.textContent + (a.getAttribute('aria-label') || ''))
+        && a.getAttribute('href').length > 1
+        && !!document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)))),
     mainLandmark: !!document.querySelector('main, [role="main"]'),
     navCount: document.querySelectorAll('nav, [role="navigation"]').length,
     navsLabeled: Array.from(document.querySelectorAll('nav, [role="navigation"]'))
@@ -161,8 +165,11 @@ JSON.stringify({
     h1: !!document.querySelector('h1'),
     headings: Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
       .map(h => h.tagName + ': ' + h.textContent.trim().substring(0, 40)).join(' | '),
-    skipLink: !!document.querySelector(
-      'a[href="#main-content"], a[href="#content"], a.skip-link, a.sr-only'),
+    // Skip link: any of the first 5 links that points to an in-page id and says "skip"
+    skipLink: Array.from(document.querySelectorAll('a[href^="#"]')).slice(0, 5)
+      .some(a => /skip/i.test(a.textContent + (a.getAttribute('aria-label') || ''))
+        && a.getAttribute('href').length > 1
+        && !!document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)))),
     mainLandmark: !!document.querySelector('main, [role="main"]'),
     navCount: document.querySelectorAll('nav, [role="navigation"]').length,
     navsLabeled: Array.from(document.querySelectorAll('nav, [role="navigation"]'))
@@ -202,7 +209,8 @@ JSON.stringify({
 
 These scripts are for **single-page mode only** where you want deeper detail on
 specific violation types. Each is a separate tool call. They read
-`window.__axeResults`, so first store the full result in single-page mode by running:
+`window.__axeResults`, which the combined script stores. If the page was reloaded
+since, store it again with:
 
 ```javascript
 (async () => {
@@ -259,6 +267,69 @@ Array.from(document.querySelectorAll('a[href], button, input:not([type="hidden"]
   .join('\n') || 'No undersized non-inline targets'
 ```
 
+### Focus not obscured (WCAG 2.2, 2.4.11) and motion (2.2.2)
+
+Run when the combined result shows `stickyOrFixed` > 0, or when the page has
+carousels. It focuses every visible focusable element, going down the page and then
+back up, and checks whether another element covers all of it (2.4.11 fails only
+when the focused element is *entirely* hidden; partly covered is allowed at AA). It
+then watches carousels for 7 seconds to see whether they move by themselves, and
+looks for a pause control (2.2.2 Pause, Stop, Hide).
+
+```javascript
+(async () => {
+  const sel = 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])';
+  const els = Array.from(document.querySelectorAll(sel)).filter(el => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+  });
+  const res = { tested: 0, fullyObscured: [], partlyObscured: 0 };
+  for (const list of [els, [...els].reverse()]) {
+    for (const el of list) {
+      el.focus();
+      if (document.activeElement !== el) continue;
+      res.tested++;
+      const r = el.getBoundingClientRect();
+      const pts = [[r.left + r.width / 2, r.top + r.height / 2], [r.left + 2, r.top + 2],
+        [r.right - 2, r.top + 2], [r.left + 2, r.bottom - 2], [r.right - 2, r.bottom - 2]]
+        .filter(([x, y]) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight);
+      const covered = pts.filter(([x, y]) => {
+        const t = document.elementFromPoint(x, y);
+        return t && t !== el && !el.contains(t) && !t.contains(el);
+      });
+      if (pts.length && covered.length === pts.length) {
+        const t = document.elementFromPoint(pts[0][0], pts[0][1]);
+        res.fullyObscured.push((el.getAttribute('aria-label') || el.textContent || el.tagName)
+          .trim().substring(0, 30) + ' <- ' + t.tagName + '.' + String(t.className).substring(0, 30));
+      } else if (covered.length) res.partlyObscured++;
+    }
+  }
+  if (document.activeElement) document.activeElement.blur();
+  scrollTo(0, 0);
+  res.fullyObscured = [...new Set(res.fullyObscured)].slice(0, 15);
+
+  // Motion: carousels that move on their own, and pause controls
+  const sliders = Array.from(document.querySelectorAll(
+    '.tns-slider, .swiper-wrapper, .slick-track, .carousel-inner'));
+  const pos = () => sliders.map(s => s.style.transform + '|' + s.style.left + '|' +
+    ((s.querySelector('.active, .swiper-slide-active, .slick-active, .tns-slide-active') || {}).id || ''));
+  const before = pos();
+  await new Promise(r => setTimeout(r, 7000));
+  const after = pos();
+  res.carousels = sliders.length;
+  res.autoAdvancing = before.filter((b, i) => b !== after[i]).length;
+  res.pauseControls = Array.from(document.querySelectorAll('button, [role="button"]'))
+    .filter(b => /pause|stop|play/i.test((b.getAttribute('aria-label') || '') + b.textContent))
+    .map(b => (b.getAttribute('aria-label') || b.textContent).trim().substring(0, 30));
+  return JSON.stringify(res);
+})()
+```
+
+Report `fullyObscured` items as likely 2.4.11 failures (WCAG 2.2 readiness). Report
+`autoAdvancing` > 0 with no `pauseControls` as a likely 2.2.2 failure (WCAG 2.0 A,
+scored). Then press Tab a few times with the `computer` tool and zoom on the focused
+element to confirm the focus indicator is visible (2.4.7).
+
 ### Comprehensive manual DOM checks (detailed version)
 
 Returns full details including element identifiers, not just counts.
@@ -268,8 +339,10 @@ const checks = {};
 checks.htmlLang = document.documentElement.getAttribute('lang');
 checks.headings = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
   .map(h => h.tagName + ': ' + h.textContent.trim().substring(0, 60));
-checks.skipLink = !!document.querySelector(
-  'a[href="#main-content"], a[href="#content"], a.skip-link, a.sr-only');
+checks.skipLink = Array.from(document.querySelectorAll('a[href^="#"]')).slice(0, 5)
+  .filter(a => /skip/i.test(a.textContent + (a.getAttribute('aria-label') || '')))
+  .map(a => a.textContent.trim() + ' -> ' + a.getAttribute('href') + ' (target ' +
+    (document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1))) ? 'exists' : 'MISSING') + ')');
 checks.mainLandmark = !!document.querySelector('main, [role="main"]');
 checks.navCount = document.querySelectorAll('nav, [role="navigation"]').length;
 checks.navsWithLabels = Array.from(document.querySelectorAll('nav, [role="navigation"]'))

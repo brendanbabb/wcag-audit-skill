@@ -73,7 +73,7 @@ tool calls, especially in batch mode. Failure to do so causes conversations to h
 limits mid-audit, requiring the user to say "continue" repeatedly.
 
 **Tool call budget per mode:**
-- Single-page audit: ~6-8 tool calls (acceptable)
+- Single-page audit: ~6-10 tool calls (acceptable), including the 2.2 checks
 - Batch audit: ~2 tool calls per page + ~3 for setup/report (target)
 - Before/after diff: ~12-16 tool calls total (two single-page audits + comparison)
 
@@ -222,8 +222,11 @@ Merge findings from all sources, deduplicating where they overlap. For each find
 axe-core automates little of WCAG 2.2 (mainly `target-size`). After the combined
 audit, use the `manual` signals it returned and, where present, check by hand:
 
-- **2.4.11 Focus Not Obscured** — if `stickyOrFixed` > 0, tab through the page with
-  the `computer` tool and screenshot a few focus stops near the sticky header/footer.
+- **2.4.11 Focus Not Obscured** — if `stickyOrFixed` > 0 or the page has carousels,
+  run the "Focus not obscured and motion" script (one call). It also checks 2.2.2
+  (carousels that move on their own without a pause control), which is a scored
+  WCAG 2.0 A criterion. Then press Tab a few times and zoom on the focused element
+  to confirm the focus indicator is visible (2.4.7).
 - **2.5.8 Target Size** — run the Target size detail script for named elements.
 - **2.5.7 Dragging Movements** — if `draggable` > 0 (or maps, sliders, sortable
   lists), confirm a single-pointer alternative exists.
@@ -299,6 +302,11 @@ Always note these limitations:
   separately and note that under Title II the entity is still responsible for
   content provided through contracts.
 - Cookie and translation widgets often add unlabeled controls; report them once.
+- Revize sites (seen on muni.org, Dec 2026): the skip link targets `#rz-content-wrap`;
+  the home page may have no `<h1>` (first heading is a hidden "Main Menu" `<h5>`);
+  footer links sit outside landmarks; tiny-slider (`tns`) carousels put `aria-label`
+  on a plain `div` (add `role="group"`) and use 12×12 px pagination dots; hero quick
+  links over photos leave contrast for manual review.
 
 ### React/SPA
 
