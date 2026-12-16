@@ -1,20 +1,18 @@
 ---
 name: wcag-audit
 description: >
-  Audit web pages for WCAG 2.1 AA accessibility compliance (the standard in the DOJ
-  ADA Title II and HHS Section 504 rules), with a separate WCAG 2.2 readiness check,
-  using axe-core, Chrome accessibility tree analysis, and manual DOM inspection. Supports single-page audit,
-  batch crawl of multiple URLs with a rolled-up scorecard, before/after diff to measure
-  remediation progress, tracking spreadsheet export for leadership reporting, and a
-  government readiness report for cities, counties and state agencies (deadline that
-  applies, service-first sampling, vendor and document inventories, an owner and
-  priority for every fix).
-  Use whenever someone asks about accessibility, ADA compliance, WCAG compliance,
-  Section 508, the ADA Title II web rule or its deadlines, screen reader issues, or says things like "audit this page", "check
-  these URLs for accessibility", "compare before and after", "track our accessibility
-  scores", or references WCAG criteria by number. Also triggers for building accessibility
-  QA tools or checking government websites. Requires Claude in Chrome for full audit;
-  partial audit available via web_fetch if browser tools are unavailable.
+  Audit web pages for WCAG 2.1 AA accessibility (the standard in the DOJ ADA Title II
+  and HHS Section 504 rules), with a separate WCAG 2.2 readiness check, using axe-core,
+  the Chrome accessibility tree and DOM inspection. Modes: single-page audit, batch
+  crawl with a scorecard, before/after diff, tracking spreadsheet, and a government
+  readiness report for cities, counties and state agencies (which deadline applies,
+  service-first sampling, vendor and document inventories, an owner and priority for
+  every fix). Use whenever someone asks about accessibility, ADA or WCAG compliance,
+  Section 508, the ADA Title II web rule or its deadlines, screen reader issues, or
+  says things like "audit this page", "check these URLs for accessibility", "are we
+  ready for the ADA deadline", "compare before and after", "track our accessibility
+  scores", or cites WCAG criteria by number. Also for checking government websites.
+  Requires Claude in Chrome for a full audit; partial audit via web fetch otherwise.
 ---
 
 # WCAG 2.1 AA Accessibility Audit Skill (with WCAG 2.2 readiness)
