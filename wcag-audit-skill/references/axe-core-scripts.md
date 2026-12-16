@@ -4,6 +4,18 @@ These scripts are designed to be run via `javascript_tool` in Claude in Chrome.
 The primary design goal is **minimizing tool calls** — each script is self-contained
 and does not require follow-up "check if done" calls.
 
+**Running async scripts:** scripts written as `(async () => { ... })()` return a
+Promise. In current Claude in Chrome, `javascript_tool` only waits for it when the
+call is prefixed with `await`:
+
+```
+await (async () => { ... })()
+```
+
+Without `await` the tool returns `{}`. The combined script also saves its result on
+`window.__wcagAudit`, so after an empty `{}` you can read that variable instead of
+running the scan again.
+
 ## Combined Batch Audit Script (PRIMARY — use this for batch mode)
 
 This is the **most important script**. It performs the ENTIRE audit in ONE tool call:
@@ -49,76 +61,111 @@ combined results as JSON. Use this for every page in batch mode.
   }
 
   // Which bucket a violation belongs in:
-  //   'legal'     -> WCAG 2.0/2.1 A/AA: counts toward the score (DOJ/HHS standard)
-  //   'wcag22'    -> only tagged WCAG 2.2: reported as readiness, not scored
+  //   'legal'         -> WCAG 2.0/2.1 A/AA: counts toward the score (DOJ/HHS standard)
+  //   'wcag22'        -> only tagged WCAG 2.2: reported as readiness, not scored
   //   'best-practice' -> neither: reported, scored only as minor guidance
   const LEGAL = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
   const bucket = tags =>
     tags.some(t => LEGAL.includes(t)) ? 'legal'
     : tags.some(t => t === 'wcag22a' || t === 'wcag22aa') ? 'wcag22'
     : 'best-practice';
+  const slim = v => ({
+    id: v.id, impact: v.impact, nodes: v.nodes.length, help: v.help, bucket: bucket(v.tags),
+    // success criteria only, e.g. "1.4.3" (axe 4.11+ also adds RGAA tags; ignore them)
+    sc: v.tags.filter(t => /^wcag\d{3,4}$/.test(t))
+      .map(t => t.slice(4).replace(/^(\d)(\d)(\d+)$/, '$1.$2.$3')),
+    first: v.nodes[0] ? v.nodes[0].target.join(' ').substring(0, 80) : ''
+  });
 
   // Step 3: Run manual DOM checks (no CDN needed, always runs)
-  const manual = {
-    htmlLang: document.documentElement.getAttribute('lang'),
-    h1: !!document.querySelector('h1'),
-    headings: Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
-      .map(h => h.tagName).join(','),
-    // Skip link: any of the first 5 links that points to an in-page id and says "skip"
-    skipLink: Array.from(document.querySelectorAll('a[href^="#"]')).slice(0, 5)
-      .some(a => /skip/i.test(a.textContent + (a.getAttribute('aria-label') || ''))
+  const manualChecks = () => {
+    const q = s => Array.from(document.querySelectorAll(s));
+    const name = el => ((el.getAttribute('aria-label') || '') + ' ' + (el.textContent || '')).trim();
+    const host = u => { try { return new URL(u, location.href).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+    const here = location.hostname.replace(/^www\./, '');
+    const levels = q('h1,h2,h3,h4,h5,h6').map(h => +h.tagName[1]);
+    const fields = q('input, select, textarea').filter(el =>
+      !['hidden', 'submit', 'button', 'reset', 'image'].includes(el.type));
+    const frames = q('iframe');
+    const links = q('a[href]');
+    const uniq = a => [...new Set(a.filter(Boolean))];
+    return {
+      // Structure
+      htmlLang: document.documentElement.getAttribute('lang'),
+      h1: levels.includes(1),
+      headings: levels.join(''),
+      headingSkips: levels.filter((l, i) => i > 0 && l - levels[i - 1] > 1).length,
+      skipLink: q('a[href^="#"]').slice(0, 5).some(a => /skip/i.test(name(a))
         && a.getAttribute('href').length > 1
         && !!document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)))),
-    mainLandmark: !!document.querySelector('main, [role="main"]'),
-    navCount: document.querySelectorAll('nav, [role="navigation"]').length,
-    navsLabeled: Array.from(document.querySelectorAll('nav, [role="navigation"]'))
-      .filter(n => n.getAttribute('aria-label') || n.getAttribute('aria-labelledby'))
-      .length,
-    imgsNoAlt: Array.from(document.querySelectorAll('img'))
-      .filter(i => !i.hasAttribute('alt')).length,
-    imgsEmptyAlt: document.querySelectorAll('img[alt=""]').length,
-    formsNoLabel: Array.from(
-      document.querySelectorAll('input:not([type="hidden"]), select, textarea')
-    ).filter(el => {
-      const id = el.id;
-      return !(id && document.querySelector('label[for="' + id + '"]'))
-        && !el.getAttribute('aria-label')
-        && !el.getAttribute('aria-labelledby')
-        && !el.closest('label');
-    }).length,
-    extLinksNoWarn: Array.from(document.querySelectorAll('a[target="_blank"]'))
-      .filter(a => {
-        const l = a.getAttribute('aria-label') || a.textContent || '';
-        return !l.includes('new tab') && !l.includes('new window');
-      }).length,
-    positiveTabindex: Array.from(document.querySelectorAll('[tabindex]'))
-      .filter(el => parseInt(el.getAttribute('tabindex')) > 0).length,
-    // WCAG 2.2 signals (candidates for review, not verdicts)
-    stickyOrFixed: Array.from(document.querySelectorAll('header, nav, div, aside, footer'))
-      .filter(el => ['fixed', 'sticky'].includes(getComputedStyle(el).position)).length,
-    passwordPasteBlocked: Array.from(document.querySelectorAll('input[type="password"]'))
-      .filter(i => i.getAttribute('onpaste')).length,
-    draggable: document.querySelectorAll('[draggable="true"]').length
+      mainLandmark: !!document.querySelector('main, [role="main"]'),
+      navCount: q('nav, [role="navigation"]').length,
+      navsLabeled: q('nav, [role="navigation"]')
+        .filter(n => n.getAttribute('aria-label') || n.getAttribute('aria-labelledby')).length,
+      // Images, forms, links
+      imgsNoAlt: q('img').filter(i => !i.hasAttribute('alt')).length,
+      imgsEmptyAlt: q('img[alt=""]').length,
+      formFields: fields.length,
+      formsNoLabel: fields.filter(el =>
+        !(el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]'))
+        && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby')
+        && !el.getAttribute('title') && !el.closest('label')).length,
+      autocompleteMissing: fields.filter(el => !el.getAttribute('autocomplete')
+        && el.type !== 'search' && (['email', 'tel'].includes(el.type)
+        || /name|e-?mail|phone|address|zip|postal/i.test((el.name || '') + ' ' + (el.id || '')))).length,
+      vagueLinks: links.filter(a =>
+        /^(click here|here|read more|learn more|more|more info|details|view|link)\.?$/i.test(name(a))).length,
+      extLinksNoWarn: q('a[target="_blank"]').filter(a => !/new (tab|window)|external/i.test(name(a))).length,
+      // Keyboard
+      positiveTabindex: q('[tabindex]').filter(el => parseInt(el.getAttribute('tabindex')) > 0).length,
+      clickableNotFocusable: q('[onclick], [role="button"], [role="link"]').filter(el =>
+        !el.matches('a[href], button, input, select, textarea, summary, [tabindex], body, html')
+        && !el.closest('a[href], button')).length,
+      // Zoom and reflow (at the current window width)
+      zoomBlocked: /user-scalable\s*=\s*(no|0)|maximum-scale\s*=\s*(1(\.0+)?|0?\.\d+)\s*(,|$)/i
+        .test((document.querySelector('meta[name="viewport"]') || {}).content || ''),
+      hOverflowPx: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+      // Media and embedded content
+      autoplayMedia: q('video[autoplay], audio[autoplay]').length,
+      media: q('video, audio').length + frames.filter(f => /youtube|youtu\.be|vimeo/i.test(f.src)).length,
+      iframes: frames.length,
+      iframesNoTitle: frames.filter(f => !f.getAttribute('title') && !f.getAttribute('aria-label')
+        && f.getBoundingClientRect().width > 1 && f.getBoundingClientRect().height > 1
+        && getComputedStyle(f).visibility !== 'hidden').length,
+      // WCAG 2.2 signals (candidates for review, not verdicts)
+      stickyOrFixed: q('header, nav, div, aside, footer')
+        .filter(el => ['fixed', 'sticky'].includes(getComputedStyle(el).position)).length,
+      passwordPasteBlocked: q('input[type="password"]').filter(i => i.getAttribute('onpaste')).length,
+      draggable: q('[draggable="true"]').length,
+      // Government inventory (see references/government-playbook.md)
+      gov: {
+        docLinks: links.filter(a => /\.(pdf|docx?|xlsx?|pptx?)([?#]|$)/i.test(a.getAttribute('href'))).length,
+        a11yStatement: uniq(links.filter(a => /accessib|ada\b|section 508/i.test(name(a)))
+          .map(a => a.href)).slice(0, 3),
+        embedHosts: uniq(frames.map(f => host(f.src)).filter(h => h && h !== here)).slice(0, 10),
+        sisterSites: uniq(links.map(a => host(a.href)).filter(h => h && h !== here
+          && h.split('.').slice(-2).join('.') === here.split('.').slice(-2).join('.'))).slice(0, 15),
+        formHosts: uniq(q('form[action]').map(f => host(f.action)).filter(h => h && h !== here)).slice(0, 10),
+        serviceHosts: uniq(links.filter(a => host(a.href) && host(a.href) !== here
+          && /\b(pay|apply|permit|licens|regist|report|request|schedul|bid|job|career|agenda|meeting|court|tax|utilit|bill|records?)/i.test(name(a)))
+          .map(a => host(a.href))).slice(0, 15),
+        widgetHosts: uniq(q('script[src]').map(s => host(s.src))
+          .filter(h => h && h !== here && /translate|chat|userway|accessibe|audioeye|equalweb|recite|monsido|siteimprove|granicus|civic|zendesk|intercom|tawk|livechat|recaptcha|hcaptcha/i.test(h))).slice(0, 10)
+      }
+    };
   };
 
-  // Step 4: Return combined results as compact JSON
-  // (keep only wcag*/best-practice tags; axe 4.11+ also adds RGAA tags)
-  return JSON.stringify({
+  // Step 4: Return combined results as compact JSON (also kept on window.__wcagAudit)
+  return window.__wcagAudit = JSON.stringify({
     url: location.href,
     title: document.title,
+    width: innerWidth,
     axeVersion: typeof axe !== 'undefined' ? axe.version : null,
     error: axeResults ? null : (axeError || 'axe-core unavailable'),
-    violations: axeResults ? axeResults.violations.map(v => ({
-      id: v.id,
-      impact: v.impact,
-      nodes: v.nodes.length,
-      help: v.help,
-      bucket: bucket(v.tags),
-      tags: v.tags.filter(t => t.startsWith('wcag') || t === 'best-practice')
-    })) : [],
-    incomplete: axeResults ? axeResults.incomplete.length : null,
+    violations: axeResults ? axeResults.violations.map(slim) : [],
+    incomplete: axeResults ? axeResults.incomplete.map(v => v.id + ':' + v.nodes.length) : null,
     passes: axeResults ? axeResults.passes.length : null,
-    manual: manual
+    manual: manualChecks()
   });
 })()
 ```
@@ -132,10 +179,19 @@ same site; switch to the Quick Scan Script (see Known Issues below).
 number of checks axe could not decide (often contrast over images); list them as
 "needs manual review", not as passes.
 
-**Why this works in one call:** The script uses an async IIFE with `await` for both
-axe-core loading and the axe scan. The `javascript_tool` in Claude in Chrome handles
-Promise resolution — when the IIFE returns a Promise, the tool waits for it to resolve
-before returning the result. No separate "wait" or "check if done" call is needed.
+**Why this works in one call:** the script waits internally for axe-core to load and
+for the scan to finish, so no separate "wait" or "check if done" call is needed
+(remember the `await` prefix, above).
+
+**What the result holds:**
+- `violations[]`: `id`, `impact`, `nodes` (count), `help`, `bucket`, `sc` (success
+  criteria such as `1.4.3`), and `first` (selector of the first failing element).
+- `incomplete[]`: `rule:count` pairs axe could not decide. Needs manual review.
+- `manual`: the DOM checks. How each maps to a WCAG criterion, a severity and a
+  bucket is in the "Manual check mapping" table in SKILL.md.
+- `manual.gov`: the government inventory (document links, accessibility statement
+  links, and third-party hosts for embeds, forms, service links and widgets). Used by
+  the government readiness mode; see `government-playbook.md`.
 
 **Version pinning:** The script pins axe-core 4.14.1 (latest on npm as of December
 2026) so that before/after diffs compare like with like. Record `axeVersion` from the
@@ -155,52 +211,90 @@ near-instant.
 
 Use this when covering many pages quickly (15-20) or when the CDN is blocked.
 Returns structural accessibility data without color contrast or ARIA analysis.
+It is the same `manualChecks` function as the combined script and is synchronous, so
+it needs no `await`.
 
 ```javascript
-JSON.stringify({
-  url: location.href,
-  title: document.title,
-  manual: {
-    htmlLang: document.documentElement.getAttribute('lang'),
-    h1: !!document.querySelector('h1'),
-    headings: Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
-      .map(h => h.tagName + ': ' + h.textContent.trim().substring(0, 40)).join(' | '),
-    // Skip link: any of the first 5 links that points to an in-page id and says "skip"
-    skipLink: Array.from(document.querySelectorAll('a[href^="#"]')).slice(0, 5)
-      .some(a => /skip/i.test(a.textContent + (a.getAttribute('aria-label') || ''))
+(() => {
+  const manualChecks = () => {
+    const q = s => Array.from(document.querySelectorAll(s));
+    const name = el => ((el.getAttribute('aria-label') || '') + ' ' + (el.textContent || '')).trim();
+    const host = u => { try { return new URL(u, location.href).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+    const here = location.hostname.replace(/^www\./, '');
+    const levels = q('h1,h2,h3,h4,h5,h6').map(h => +h.tagName[1]);
+    const fields = q('input, select, textarea').filter(el =>
+      !['hidden', 'submit', 'button', 'reset', 'image'].includes(el.type));
+    const frames = q('iframe');
+    const links = q('a[href]');
+    const uniq = a => [...new Set(a.filter(Boolean))];
+    return {
+      // Structure
+      htmlLang: document.documentElement.getAttribute('lang'),
+      h1: levels.includes(1),
+      headings: levels.join(''),
+      headingSkips: levels.filter((l, i) => i > 0 && l - levels[i - 1] > 1).length,
+      skipLink: q('a[href^="#"]').slice(0, 5).some(a => /skip/i.test(name(a))
         && a.getAttribute('href').length > 1
         && !!document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)))),
-    mainLandmark: !!document.querySelector('main, [role="main"]'),
-    navCount: document.querySelectorAll('nav, [role="navigation"]').length,
-    navsLabeled: Array.from(document.querySelectorAll('nav, [role="navigation"]'))
-      .filter(n => n.getAttribute('aria-label') || n.getAttribute('aria-labelledby'))
-      .length,
-    imgsTotal: document.querySelectorAll('img').length,
-    imgsNoAlt: Array.from(document.querySelectorAll('img'))
-      .filter(i => !i.hasAttribute('alt')).length,
-    imgsEmptyAlt: document.querySelectorAll('img[alt=""]').length,
-    formsNoLabel: Array.from(
-      document.querySelectorAll('input:not([type="hidden"]), select, textarea')
-    ).filter(el => {
-      const id = el.id;
-      return !(id && document.querySelector('label[for="' + id + '"]'))
-        && !el.getAttribute('aria-label')
-        && !el.getAttribute('aria-labelledby')
-        && !el.closest('label');
-    }).length,
-    extLinksNoWarn: Array.from(document.querySelectorAll('a[target="_blank"]'))
-      .filter(a => {
-        const l = a.getAttribute('aria-label') || a.textContent || '';
-        return !l.includes('new tab') && !l.includes('new window');
-      }).length,
-    positiveTabindex: Array.from(document.querySelectorAll('[tabindex]'))
-      .filter(el => parseInt(el.getAttribute('tabindex')) > 0).length,
-    autoplayMedia: document.querySelectorAll('video[autoplay], audio[autoplay]').length,
-    iframes: document.querySelectorAll('iframe').length,
-    iframesNoTitle: Array.from(document.querySelectorAll('iframe'))
-      .filter(f => !f.getAttribute('title')).length
-  }
-})
+      mainLandmark: !!document.querySelector('main, [role="main"]'),
+      navCount: q('nav, [role="navigation"]').length,
+      navsLabeled: q('nav, [role="navigation"]')
+        .filter(n => n.getAttribute('aria-label') || n.getAttribute('aria-labelledby')).length,
+      // Images, forms, links
+      imgsNoAlt: q('img').filter(i => !i.hasAttribute('alt')).length,
+      imgsEmptyAlt: q('img[alt=""]').length,
+      formFields: fields.length,
+      formsNoLabel: fields.filter(el =>
+        !(el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]'))
+        && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby')
+        && !el.getAttribute('title') && !el.closest('label')).length,
+      autocompleteMissing: fields.filter(el => !el.getAttribute('autocomplete')
+        && el.type !== 'search' && (['email', 'tel'].includes(el.type)
+        || /name|e-?mail|phone|address|zip|postal/i.test((el.name || '') + ' ' + (el.id || '')))).length,
+      vagueLinks: links.filter(a =>
+        /^(click here|here|read more|learn more|more|more info|details|view|link)\.?$/i.test(name(a))).length,
+      extLinksNoWarn: q('a[target="_blank"]').filter(a => !/new (tab|window)|external/i.test(name(a))).length,
+      // Keyboard
+      positiveTabindex: q('[tabindex]').filter(el => parseInt(el.getAttribute('tabindex')) > 0).length,
+      clickableNotFocusable: q('[onclick], [role="button"], [role="link"]').filter(el =>
+        !el.matches('a[href], button, input, select, textarea, summary, [tabindex], body, html')
+        && !el.closest('a[href], button')).length,
+      // Zoom and reflow (at the current window width)
+      zoomBlocked: /user-scalable\s*=\s*(no|0)|maximum-scale\s*=\s*(1(\.0+)?|0?\.\d+)\s*(,|$)/i
+        .test((document.querySelector('meta[name="viewport"]') || {}).content || ''),
+      hOverflowPx: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+      // Media and embedded content
+      autoplayMedia: q('video[autoplay], audio[autoplay]').length,
+      media: q('video, audio').length + frames.filter(f => /youtube|youtu\.be|vimeo/i.test(f.src)).length,
+      iframes: frames.length,
+      iframesNoTitle: frames.filter(f => !f.getAttribute('title') && !f.getAttribute('aria-label')
+        && f.getBoundingClientRect().width > 1 && f.getBoundingClientRect().height > 1
+        && getComputedStyle(f).visibility !== 'hidden').length,
+      // WCAG 2.2 signals (candidates for review, not verdicts)
+      stickyOrFixed: q('header, nav, div, aside, footer')
+        .filter(el => ['fixed', 'sticky'].includes(getComputedStyle(el).position)).length,
+      passwordPasteBlocked: q('input[type="password"]').filter(i => i.getAttribute('onpaste')).length,
+      draggable: q('[draggable="true"]').length,
+      // Government inventory (see references/government-playbook.md)
+      gov: {
+        docLinks: links.filter(a => /\.(pdf|docx?|xlsx?|pptx?)([?#]|$)/i.test(a.getAttribute('href'))).length,
+        a11yStatement: uniq(links.filter(a => /accessib|ada\b|section 508/i.test(name(a)))
+          .map(a => a.href)).slice(0, 3),
+        embedHosts: uniq(frames.map(f => host(f.src)).filter(h => h && h !== here)).slice(0, 10),
+        sisterSites: uniq(links.map(a => host(a.href)).filter(h => h && h !== here
+          && h.split('.').slice(-2).join('.') === here.split('.').slice(-2).join('.'))).slice(0, 15),
+        formHosts: uniq(q('form[action]').map(f => host(f.action)).filter(h => h && h !== here)).slice(0, 10),
+        serviceHosts: uniq(links.filter(a => host(a.href) && host(a.href) !== here
+          && /\b(pay|apply|permit|licens|regist|report|request|schedul|bid|job|career|agenda|meeting|court|tax|utilit|bill|records?)/i.test(name(a)))
+          .map(a => host(a.href))).slice(0, 15),
+        widgetHosts: uniq(q('script[src]').map(s => host(s.src))
+          .filter(h => h && h !== here && /translate|chat|userway|accessibe|audioeye|equalweb|recite|monsido|siteimprove|granicus|civic|zendesk|intercom|tawk|livechat|recaptcha|hcaptcha/i.test(h))).slice(0, 10)
+      }
+    };
+  };
+  return JSON.stringify({ url: location.href, title: document.title, width: innerWidth,
+    manual: manualChecks() });
+})()
 ```
 
 ---
@@ -250,6 +344,134 @@ if (cc) {
   'No color contrast violations found'
 }
 ```
+
+### Text spacing and reflow (WCAG 2.1: 1.4.12 and 1.4.10)
+
+Two WCAG 2.1 AA criteria that axe-core does not test and government sites often
+fail. One call (prefix with `await`):
+
+- **Text spacing:** applies the spacing values from 1.4.12 and lists text containers
+  that become clipped. Icon fonts are ignored.
+- **Reflow:** loads the same page in a hidden 320 px wide frame, the width 1.4.10
+  specifies, and reports sideways overflow and the elements causing it. If the site
+  forbids framing itself, `tested` is false: say reflow was not tested and suggest a
+  manual check at 400% zoom.
+
+```javascript
+(async () => {
+  const res = {};
+
+  // 1.4.12 Text spacing: apply the WCAG spacing values, report text that becomes clipped
+  const clipped = () => new Set(Array.from(document.querySelectorAll('body *')).filter(el => {
+    if (el.clientHeight < 8 || !el.textContent.trim()) return false;
+    const cs = getComputedStyle(el), hid = v => v === 'hidden' || v === 'clip';
+    // icon fonts hold ligature text ("pets", "gavel") that is not real text
+    if (/icon|awesome|symbols|glyph/i.test(cs.fontFamily + ' ' + el.className) ||
+      el.getAttribute('aria-hidden') === 'true') return false;
+    return (hid(cs.overflowY) && el.scrollHeight > el.clientHeight + 2)
+      || (hid(cs.overflowX) && el.scrollWidth > el.clientWidth + 2);
+  }));
+  const before = clipped();
+  const st = document.createElement('style');
+  st.textContent = '*{line-height:1.5!important;letter-spacing:.12em!important;' +
+    'word-spacing:.16em!important}p{margin-bottom:2em!important}';
+  document.head.appendChild(st);
+  await new Promise(r => setTimeout(r, 300));
+  const label = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+    (el.className && el.className.baseVal === undefined ? '.' + String(el.className).trim().split(/\s+/).slice(0, 2).join('.') : '') +
+    ' "' + el.textContent.trim().replace(/\s+/g, ' ').substring(0, 30) + '"';
+  const newly = [...clipped()].filter(el => !before.has(el));
+  // keep the innermost offenders only
+  res.textSpacingClipped = newly.filter(el => !newly.some(o => o !== el && el.contains(o)))
+    .slice(0, 12).map(label);
+  st.remove();
+
+  // 1.4.10 Reflow: load this page in a 320px-wide same-origin frame and look for sideways scroll
+  res.reflow = await new Promise(resolve => {
+    const f = document.createElement('iframe');
+    f.style.cssText = 'position:absolute;left:-9999px;top:0;width:320px;height:900px;border:0';
+    f.setAttribute('aria-hidden', 'true');
+    const done = v => { f.remove(); resolve(v); };
+    const timer = setTimeout(() => done({ tested: false, why: 'frame did not load in 12s' }), 12000);
+    f.onload = () => setTimeout(() => {
+      clearTimeout(timer);
+      try {
+        const d = f.contentDocument, root = d.documentElement;
+        const over = Math.max(root.scrollWidth, d.body.scrollWidth) - 320;
+        const wide = Array.from(d.querySelectorAll('body *')).filter(el => {
+          const r = el.getBoundingClientRect();
+          if (r.width < 1 || r.height < 1 || r.right <= 324) return false;
+          // ignore content inside its own horizontal scroller or clipped container
+          for (let p = el.parentElement; p && p !== d.body; p = p.parentElement) {
+            if (/auto|scroll|hidden|clip/.test(getComputedStyle(p).overflowX)) return false;
+          }
+          return true;
+        });
+        done({ tested: true, widthTested: 320, overflowPx: Math.max(0, over),
+          offenders: over <= 0 ? [] : wide.filter(el => !wide.some(o => o !== el && o.contains(el)))
+            .slice(0, 8).map(el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + '.' +
+              String(el.className.baseVal === undefined ? el.className : '').trim().split(/\s+/).slice(0, 2).join('.') +
+              ' ' + Math.round(el.getBoundingClientRect().width) + 'px') });
+      } catch (e) { done({ tested: false, why: 'frame blocked: ' + e.message }); }
+    }, 1500);
+    f.src = location.href;
+    document.body.appendChild(f);
+  });
+  return JSON.stringify(res);
+})()
+```
+
+Report `textSpacingClipped` items as likely 1.4.12 failures (moderate, legal bucket)
+after a quick look: zoom on one to confirm text is cut off. Report
+`reflow.overflowPx` > 0 as a likely 1.4.10 failure (serious, legal bucket) and name
+the offenders. Data tables, maps and diagrams that need two dimensions are exempt.
+
+### Contrast review helper (1.4.3 items axe could not decide)
+
+When `incomplete` includes `color-contrast`, this groups those elements by reason and
+color, finds the nearest solid backing color behind the text, and estimates the ratio
+against it. Synchronous; reads `window.__axeResults`.
+
+```javascript
+(() => {
+  const r = window.__axeResults;
+  const cc = r && r.incomplete.find(v => v.id === 'color-contrast');
+  if (!cc) return 'No contrast items need review';
+  const seen = {};
+  cc.nodes.forEach(n => {
+    const d = (n.any[0] && n.any[0].data) || {};
+    const el = document.querySelector(n.target[n.target.length - 1]);
+    if (!el) return;
+    const cs = getComputedStyle(el), b = el.getBoundingClientRect();
+    // nearest ancestor background color, if any (a solid backing makes the photo irrelevant)
+    let bg = '';
+    for (let p = el; p && !bg; p = p.parentElement) {
+      const c = getComputedStyle(p).backgroundColor;
+      if (c && !/rgba\(.*, 0\)|transparent/.test(c)) bg = c;
+    }
+    // rough ratio against that backing color (ignores transparency: treat as an estimate)
+    const lum = c => { const m = (c.match(/[\d.]+/g) || []).slice(0, 3).map(v => { v /= 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+      return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]; };
+    const l1 = lum(cs.color), l2 = bg ? lum(bg) : null;
+    const est = bg ? Math.round((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05) * 10) / 10 : null;
+    const key = (d.messageKey || '?') + '|' + cs.color + '|' + bg + '|' + cs.fontSize;
+    (seen[key] = seen[key] || { why: d.messageKey, color: cs.color, nearestBg: bg || 'none',
+      estRatio: est, font: cs.fontSize + '/' + cs.fontWeight, shadow: cs.textShadow !== 'none', count: 0,
+      example: el.textContent.trim().substring(0, 30),
+      rect: [b.left, b.top, b.right, b.bottom].map(Math.round) }).count++;
+  });
+  return JSON.stringify(Object.values(seen).slice(0, 15));
+})()
+```
+
+How to read it:
+- `nearestBg` solid (or mostly opaque) with `estRatio` at or above 4.5 (3 for text
+  of 24 px, or 18.66 px bold): report as "likely passes, backing color present".
+- `nearestBg: "none"` or `estRatio` below the threshold: zoom on `rect` with the
+  `computer` tool and judge the text against the photo or gradient behind it. Report
+  as a likely 1.4.3 failure only when the text is visibly hard to read on some part
+  of the image; otherwise leave it as "needs manual review".
 
 ### Target size detail (WCAG 2.2, 2.5.8)
 
@@ -354,8 +576,9 @@ checks.imagesWithoutAlt = Array.from(document.querySelectorAll('img'))
 checks.imagesWithEmptyAlt = Array.from(document.querySelectorAll('img[alt=""]'))
   .map(i => i.src.substring(i.src.lastIndexOf('/') + 1).substring(0, 50));
 checks.formInputsWithoutLabels = Array.from(
-  document.querySelectorAll('input:not([type="hidden"]), select, textarea')
-).filter(el => {
+  document.querySelectorAll('input, select, textarea')
+).filter(el => !['hidden', 'submit', 'button', 'reset', 'image'].includes(el.type)
+  && !el.getAttribute('title')).filter(el => {
   const id = el.id;
   const hasLabel = id && document.querySelector('label[for="' + id + '"]');
   const hasAria = el.getAttribute('aria-label') || el.getAttribute('aria-labelledby');
@@ -374,6 +597,18 @@ checks.positiveTabindex = Array.from(document.querySelectorAll('[tabindex]'))
   .filter(el => parseInt(el.getAttribute('tabindex')) > 0).length;
 checks.autoplayMedia = document.querySelectorAll(
   'video[autoplay], audio[autoplay]').length;
+checks.vagueLinks = Array.from(document.querySelectorAll('a[href]'))
+  .filter(a => /^(click here|here|read more|learn more|more|more info|details|view|link)\.?$/i
+    .test(((a.getAttribute('aria-label') || '') + ' ' + a.textContent).trim()))
+  .map(a => a.textContent.trim() + ' -> ' + a.getAttribute('href').substring(0, 60)).slice(0, 15);
+checks.documentLinks = Array.from(document.querySelectorAll('a[href]'))
+  .filter(a => /\.(pdf|docx?|xlsx?|pptx?)([?#]|$)/i.test(a.getAttribute('href')))
+  .map(a => a.textContent.trim().substring(0, 40) + ' -> ' + a.getAttribute('href').substring(0, 80)).slice(0, 25);
+checks.clickableNotFocusable = Array.from(
+  document.querySelectorAll('[onclick], [role="button"], [role="link"]'))
+  .filter(el => !el.matches('a[href], button, input, select, textarea, summary, [tabindex], body, html')
+    && !el.closest('a[href], button'))
+  .map(el => el.tagName + ': ' + el.textContent.trim().substring(0, 40)).slice(0, 15);
 JSON.stringify(checks, null, 2)
 ```
 
@@ -411,7 +646,7 @@ still filled in. It does not throw.
 **How to confirm CSP is the cause:** Use `read_console_messages` with pattern
 `"content-security-policy|CSP|blocked|refused"` to check for violation messages.
 
-**Sites known to block axe-core CDN:** nist.gov, census.gov, many federal .gov and
+**Sites known to block axe-core CDN:** nist.gov, census.gov, alaska.gov, many federal .gov and
 .mil domains, sites with strict `script-src 'self'` or nonce-based CSP directives.
 
 ### RGAA tags on best-practice rules (axe-core 4.11+)
@@ -425,6 +660,18 @@ Releases 4.11.1 to 4.14 fixed a number of false positives (notably in `target-si
 A before/after diff that spans an axe-core upgrade can show "resolved" issues that
 were never fixed. Compare runs made with the same `axeVersion`, or say in the diff
 that the version changed.
+
+### Embedded third-party content is not scanned
+axe-core only reaches frames it can inject into. Content in cross-origin iframes
+(chat, maps, agenda portals, payment forms) is not tested by this scan. The hosts
+are listed in `manual.gov.embedHosts`; open the frame's own URL in a tab to audit it,
+and name any unaudited embeds in the report.
+
+### Accessibility overlay widgets
+If `manual.gov.widgetHosts` shows an overlay (UserWay, accessiBe, AudioEye,
+EqualWeb and similar), say so neutrally in the report: the audit tests the page's own
+code, the DOJ rule measures conformance to WCAG 2.1 AA, and an overlay does not
+change the findings above. Do not test with the overlay's modes switched on.
 
 ### Large pages with mega-menus
 Government sites with mega-menus produce very large axe results. The combined script

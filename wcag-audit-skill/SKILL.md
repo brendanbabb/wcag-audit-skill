@@ -5,7 +5,10 @@ description: >
   ADA Title II and HHS Section 504 rules), with a separate WCAG 2.2 readiness check,
   using axe-core, Chrome accessibility tree analysis, and manual DOM inspection. Supports single-page audit,
   batch crawl of multiple URLs with a rolled-up scorecard, before/after diff to measure
-  remediation progress, and tracking spreadsheet export for leadership reporting.
+  remediation progress, tracking spreadsheet export for leadership reporting, and a
+  government readiness report for cities, counties and state agencies (deadline that
+  applies, service-first sampling, vendor and document inventories, an owner and
+  priority for every fix).
   Use whenever someone asks about accessibility, ADA compliance, WCAG compliance,
   Section 508, the ADA Title II web rule or its deadlines, screen reader issues, or says things like "audit this page", "check
   these URLs for accessibility", "compare before and after", "track our accessibility
@@ -22,7 +25,7 @@ This skill performs comprehensive accessibility audits of web pages using up to 
 complementary data sources, then synthesizes findings into prioritized, actionable
 reports with specific fix suggestions.
 
-**Four operating modes:**
+**Five operating modes:**
 
 1. **Single-page audit** (default) — Deep audit of one URL with full issue report
 2. **Batch crawl** — Audit multiple pages on a domain with a rolled-up scorecard,
@@ -31,6 +34,10 @@ reports with specific fix suggestions.
    with narrative summaries suitable for leadership reporting
 4. **Tracking spreadsheet** — Export results to a structured XLSX file for
    longitudinal tracking, team handoff, and compliance reporting
+5. **Government readiness report** — For a city, county, state agency or special
+   district: which deadline applies, an audit of the pages residents use to get
+   services, inventories of vendor-hosted services and documents, and a plan with an
+   owner and priority for each fix
 
 **The three audit data sources are:**
 
@@ -43,8 +50,10 @@ reports with specific fix suggestions.
    unlabeled navigations, and structural issues.
 
 3. **Manual DOM inspection** — Use `javascript_tool` to check for skip links, `lang`
-   attribute, images without `alt`, `target="_blank"` links without warnings, form
-   inputs without labels, and positive `tabindex` values.
+   attribute, images without `alt`, form inputs without labels, vague link text,
+   click handlers that keyboards can't reach, zoom blocking, missing `autocomplete`,
+   and the WCAG 2.1 criteria axe-core can't test (reflow at 320 px, text spacing).
+   The same call collects the government inventory (documents, embeds, vendor hosts).
 
 ## Standard and Legal Context (read before writing any report)
 
@@ -73,7 +82,7 @@ tool calls, especially in batch mode. Failure to do so causes conversations to h
 limits mid-audit, requiring the user to say "continue" repeatedly.
 
 **Tool call budget per mode:**
-- Single-page audit: ~6-10 tool calls (acceptable), including the 2.2 checks
+- Single-page audit: ~7-11 tool calls (acceptable), including the 2.1 extra checks and 2.2 checks
 - Batch audit: ~2 tool calls per page + ~3 for setup/report (target)
 - Before/after diff: ~12-16 tool calls total (two single-page audits + comparison)
 
@@ -84,6 +93,8 @@ limits mid-audit, requiring the user to say "continue" repeatedly.
 3. NEVER use separate tool calls for "wait then check if done" — use the combined
    script with built-in waiting
 4. Check if axe-core is already loaded before re-injecting it
+5. Prefix async scripts with `await` (`await (async () => { ... })()`). Without it
+   `javascript_tool` returns `{}`; the combined result is then on `window.__wcagAudit`
 
 ## Prerequisites
 
@@ -127,6 +138,7 @@ You can also check the browser console for CSP violation messages using
 **Sites known to block axe-core CDN injection:**
 - nist.gov (federal CSP)
 - census.gov (federal CSP)
+- alaska.gov (state portal; confirmed Dec 2026) — expect this on many state sites
 - Many other .gov and .mil domains
 - Sites using strict `script-src` directives that allow neither CDN
 
@@ -217,6 +229,44 @@ Merge findings from all sources, deduplicating where they overlap. For each find
 4. **Write a specific fix suggestion** for each issue. Fixes should be concrete,
    scoped, and prioritized.
 
+### Manual check mapping
+
+How each `manual` value from the combined script becomes a finding. Use the key as
+the issue ID in diffs and tracking sheets. Where axe-core reports the same thing,
+keep one finding and tag both sources. "Review" items are not scored until confirmed.
+
+| Key and condition | WCAG | Severity | Bucket |
+|---|---|---|---|
+| `htmlLang` empty | 3.1.1 (A) | Serious | legal |
+| `imgsNoAlt` > 0 | 1.1.1 (A) | Critical | legal |
+| `formsNoLabel` > 0 | 4.1.2, 1.3.1 (A) | Critical | legal |
+| `iframesNoTitle` > 0 | 4.1.2 (A) | Serious | legal |
+| `zoomBlocked` | 1.4.4 (AA) | Serious | legal |
+| reflow script `overflowPx` > 0 | 1.4.10 (AA, 2.1) | Serious | legal |
+| text spacing script lists clipped text | 1.4.12 (AA, 2.1) | Moderate | legal |
+| `clickableNotFocusable` > 0 | 2.1.1 (A) | Serious | legal, review: confirm by keyboard |
+| `autocompleteMissing` > 0 | 1.3.5 (AA, 2.1) | Moderate | legal, review: only fields about the user |
+| `vagueLinks` > 0 | 2.4.4 (A) | Moderate | legal, review: context may explain the link |
+| `positiveTabindex` > 0 | 2.4.3 (A) | Moderate | legal, review |
+| `autoplayMedia` > 0 | 1.4.2 (A) | Serious | legal, review: over 3 seconds with no stop control |
+| `skipLink` false **and** `mainLandmark` false | 2.4.1 (A) | Serious | legal |
+| `skipLink` false, main landmark present | 2.4.1 | Moderate | best-practice |
+| `h1` false or `headingSkips` > 0 | 1.3.1 | Moderate | best-practice |
+| `mainLandmark` false | 1.3.1 | Moderate | best-practice |
+| `navCount` > 1 and `navsLabeled` < `navCount` | 1.3.1 | Minor | best-practice |
+| `extLinksNoWarn` > 0 | 3.2.5 (AAA) | Advisory | not scored |
+| `media` > 0 | 1.2.2, 1.2.5 | Review | captions and audio description need a person |
+| `imgsEmptyAlt` > 0 | 1.1.1 | Review | confirm the images are decorative |
+| `gov.docLinks`, `gov.embedHosts`, `gov.serviceHosts` | none | Info | list as not covered by this audit |
+
+### Step 4a: WCAG 2.1 checks axe-core can't do (single-page mode)
+
+Run the "Text spacing and reflow" script (one call) for 1.4.12 and 1.4.10. If the
+combined result's `incomplete` includes `color-contrast`, run the "Contrast review
+helper" (one call) and zoom on any group it can't settle. Both are in
+`references/axe-core-scripts.md`. In batch mode, run them on the home page and one
+page per template only.
+
 ### Step 4b: WCAG 2.2 readiness checks (single-page mode only)
 
 axe-core automates little of WCAG 2.2 (mainly `target-size`). After the combined
@@ -302,9 +352,13 @@ Always note these limitations:
   separately and note that under Title II the entity is still responsible for
   content provided through contracts.
 - Cookie and translation widgets often add unlabeled controls; report them once.
+- Accessibility overlay widgets (UserWay, accessiBe, AudioEye and similar) show up
+  in `gov.widgetHosts`. Note their presence neutrally; findings are for the page's
+  own code and an overlay does not change them.
 - Revize sites (seen on muni.org, Dec 2026): the skip link targets `#rz-content-wrap`;
   the home page may have no `<h1>` (first heading is a hidden "Main Menu" `<h5>`);
-  footer links sit outside landmarks; tiny-slider (`tns`) carousels put `aria-label`
+  footer links sit outside landmarks; a UserWay widget and a Revize chatbot iframe
+  are loaded; tiny-slider (`tns`) carousels put `aria-label`
   on a plain `div` (add `role="group"`) and use 12×12 px pagination dots; hero quick
   links over photos leave contrast for manual review.
 
@@ -404,12 +458,7 @@ one with a table or map. Say which templates the sample covers.
 - Visualizer report: 1
 - **Total: 13 tool calls** ✓
 
-**Example tool call budget for a 10-page batch:**
-- tabs_context_mcp: 1
-- javascript_tool (discover URLs): 1
-- navigate + combined audit × 10 pages: 20
-- Visualizer report: 1
-- **Total: 23 tool calls** ✓
+A 10-page batch is the same pattern: 23 tool calls.
 
 ### Scoring formula
 
@@ -419,6 +468,8 @@ one with a table or map. Say which templates the sample covers.
 - Subtract 3 per moderate violation type
 - Subtract 1 per minor violation type
 - Floor at 0
+- Manual findings count as one violation type each, at the severity in the Manual
+  check mapping table. "Review" and "Advisory" rows do not change the score.
 - Count only `bucket: "legal"` violations (WCAG 2.0/2.1 A/AA). Best-practice-only
   violations subtract 1 each regardless of impact. WCAG 2.2-only violations do not
   change the score; show them as a separate readiness count.
@@ -483,9 +534,60 @@ Generate an XLSX file that logs accessibility scores per page over time.
    **Sheet 3: Template-Level Issues** (if batch) — issues on 80%+ of pages
    **Sheet 4: Audit Metadata** — date, axe-core version, standard (WCAG 2.1 AA),
    applicable legal deadline, methodology
+   **For government audits** add to Sheet 2: Owner, Priority (P1-P4), Service
+   affected, Vendor, Possible exception, Target date; and add sheets for the
+   third-party service inventory and the document inventory
    **WCAG 2.2 readiness** columns or sheet — kept apart from the scored issues
 
 4. Deliver the file (send it to the user, or publish the Sheet).
+
+---
+
+## Mode 5: Government Readiness Report
+
+For a city, county, state agency, special district or other public entity that
+wants to know where it stands against the ADA Title II web rule and what to do
+next. Read `references/government-playbook.md` before starting; it has the detail
+for every step.
+
+### How to trigger
+
+"Are we ready for the ADA deadline", "accessibility readiness report for the city",
+"what do we need to fix before April 2027", "audit our state agency site", "which
+of our vendors do we need to talk to", or any audit request that names a government
+and asks for a plan rather than a page score.
+
+### Workflow
+
+1. **Entity profile.** Establish entity type, population and whether HHS funding
+   applies (playbook section 1). If the conversation doesn't say, ask one short
+   question; if nobody is there to answer, state the assumption in the report's
+   first line. This sets the deadline shown in the report.
+2. **Service-first sample.** Pick up to 10 pages from the playbook's city/county or
+   state-agency list (section 3), using the site's own navigation and "popular
+   services" links to find them. Show the list before auditing.
+3. **Batch audit** those pages (Mode 2 workflow and budget). Run the text spacing
+   and reflow script on the home page and one service page.
+4. **Follow one service to its vendor.** For the most important service that hands
+   off to another host (usually payments or permits), navigate to the vendor page
+   and run the combined audit there too. Report it under the vendor's host. Do not
+   sign in, submit forms or enter data.
+5. **Build the inventories** by merging `manual.gov` across pages: third-party
+   services, sister sites, documents, media, widgets, accessibility statement
+   (playbook section 4). Open the accessibility statement and check it (section 8).
+6. **Assign an owner and a priority** to every finding (sections 5 and 6).
+7. **Deliver the readiness report** as a document, structured as in playbook
+   section 7, and offer the tracking sheet (Mode 4, with Owner, Priority, Service
+   affected, Vendor, Possible exception and Target date columns, plus inventory
+   sheets), a half-page leadership summary, and draft vendor requests. Draft vendor
+   requests for the user to send; never send them.
+
+Follow the wording rules in playbook section 10: say what was tested and found,
+never that a site "is compliant".
+
+**Tool call budget for a 10-page readiness audit:** setup 2, pages 20, extra checks
+2, one vendor page 2, statement page 1, report 1. About 28 calls. For more pages,
+use quick scan for the extras or split into runs by department.
 
 ---
 
@@ -502,17 +604,6 @@ If Claude in Chrome is not available, perform a partial audit:
 
 ---
 
-## Sharing the Skill
-
-### For Claude.ai users (via .skill file)
-Upload the `.skill` file in Claude.ai settings → Features → Skills.
-
-### For Claude Code users
-Copy the `wcag-audit/` directory into the user's skill directory.
-
-### For teams
-Share via Google Drive or SharePoint. Note that Claude in Chrome is needed for full audits.
-
 ## References
 
 - `references/wcag-quick-ref.md` — most commonly violated WCAG 2.1 AA criteria and
@@ -520,3 +611,6 @@ Share via Google Drive or SharePoint. Note that Claude in Chrome is needed for f
 - `references/axe-core-scripts.md` — the combined audit, quick scan and detail scripts.
 - `references/legal-and-standards.md` — Title II / Section 504 deadlines and
   exceptions, WCAG version status, WCAG-EM 2.0, and links to official resources.
+- `references/government-playbook.md` — for public entities: entity profile and
+  deadline, service-first page lists, inventories, owners, priorities, report and
+  vendor-request outlines, accessibility statement check, state laws.

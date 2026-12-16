@@ -126,7 +126,7 @@ footer .container{display:flex;justify-content:space-between;align-items:center;
     <div><div class="stat-num">4</div><div class="stat-label">Audit modes</div></div>
     <div><div class="stat-num">3</div><div class="stat-label">Data sources</div></div>
     <div><div class="stat-num">2</div><div class="stat-label">Reference files</div></div>
-    <div><div class="stat-num">14</div><div class="stat-label">Tool calls (5-page batch)</div></div>
+    <div><div class="stat-num">13</div><div class="stat-label">Tool calls (5-page batch)</div></div>
   </div>
 </div>
 </section>
@@ -135,7 +135,7 @@ footer .container{display:flex;justify-content:space-between;align-items:center;
 
 <section id="modes">
 <div class="container">
-  <div class="section-label">Four audit modes</div>
+  <div class="section-label">Five modes</div>
   <h2>Scan. Batch. Compare. Track.</h2>
   <p class="subtitle">From a single-page deep dive to site-wide compliance tracking, each mode is optimized for tool call efficiency.</p>
   <div class="cards">
@@ -164,6 +164,25 @@ footer .container{display:flex;justify-content:space-between;align-items:center;
       <div class="card-output"><strong>Key output:</strong> 4-sheet XLSX with conditional formatting, ready for leadership reporting and compliance tracking.</div>
     </div>
   </div>
+</div>
+</section>
+
+<hr class="divider">
+
+<section id="government">
+<div class="container">
+  <div class="section-label">For cities, counties and states</div>
+  <h2>From audit findings to a compliance plan</h2>
+  <p class="subtitle">The fifth mode, a government readiness report, answers the questions a public entity has before the ADA Title II deadline: which date applies to us, what is in scope, who has to fix each thing, and in what order.</p>
+  <div class="cards" style="grid-template-columns:repeat(3,1fr)">
+    <div class="card"><h3>Deadline and scope</h3><p>Works out the compliance date from entity type and population (April 26, 2027 for 50,000 or more; April 26, 2028 for smaller entities and special districts) and flags content that may fall under one of the rule's exceptions.</p></div>
+    <div class="card"><h3>Services first</h3><p>Samples the pages residents must use: pay a bill, apply for a permit, report a problem, find a meeting agenda. Follows one service through to its vendor-hosted page.</p></div>
+    <div class="card"><h3>Vendor and document inventories</h3><p>Every page scan lists third-party hosts for payments, forms, embeds and widgets, sister sites on the same domain, and linked PDFs. That becomes the vendor follow-up list.</p></div>
+    <div class="card"><h3>An owner for every fix</h3><p>Each finding is assigned to the CMS vendor or template, content editors, a third-party vendor, developers, or document owners, and ranked by whether it blocks a service.</p></div>
+    <div class="card"><h3>Checks axe-core can't do</h3><p>Reflow at 320 px, text spacing, focus hidden behind sticky headers, self-moving carousels, vague link text and controls keyboards can't reach.</p></div>
+    <div class="card"><h3>Outputs leaders can use</h3><p>A readiness report, a half-page leadership summary, a tracking sheet with owners and target dates, and draft requests to vendors for an Accessibility Conformance Report.</p></div>
+  </div>
+  <p class="subtitle" style="margin-top:1.5rem">Not legal advice. Dates were last checked in December 2026; confirm on <a href="https://www.ada.gov/title-ii-web-rule/">ada.gov</a>.</p>
 </div>
 </section>
 
@@ -206,12 +225,12 @@ footer .container{display:flex;justify-content:space-between;align-items:center;
   <p class="subtitle">Every Claude in Chrome tool call counts against a per-conversation limit. This skill is designed to maximize audit coverage within those constraints.</p>
   <div class="cards" style="grid-template-columns:repeat(3,1fr)">
     <div class="card" style="text-align:center">
-      <div class="stat-num" style="color:var(--green)">4</div>
+      <div class="stat-num" style="color:var(--green)">7–11</div>
       <div class="stat-label">Tool calls — single page</div>
-      <p style="margin-top:.75rem;font-size:.85rem">Full 3-source audit including accessibility tree</p>
+      <p style="margin-top:.75rem;font-size:.85rem">Full 3-source audit, plus reflow, text spacing and WCAG 2.2 checks</p>
     </div>
     <div class="card" style="text-align:center">
-      <div class="stat-num" style="color:var(--green)">14</div>
+      <div class="stat-num" style="color:var(--green)">13</div>
       <div class="stat-label">Tool calls — 5-page batch</div>
       <p style="margin-top:.75rem;font-size:.85rem">Combined audit script: 1 JS call per page</p>
     </div>
@@ -273,7 +292,10 @@ footer .container{display:flex;justify-content:space-between;align-items:center;
 <span class="prompt">"Re-audit the Baltimore homepage and compare to the baseline — did our fixes work?"</span>
 
 <span class="comment"># Export for leadership</span>
-<span class="prompt">"Export the audit results to a tracking spreadsheet I can share with the web team"</span></div>
+<span class="prompt">"Export the audit results to a tracking spreadsheet I can share with the web team"</span>
+
+<span class="comment"># Government readiness</span>
+<span class="prompt">"We're a city of 90,000. Are we ready for the ADA web deadline? What do we fix first?"</span></div>
     </div>
   </div>
 </div>
@@ -286,8 +308,10 @@ footer .container{display:flex;justify-content:space-between;align-items:center;
   <div class="section-label">Skill files</div>
   <h2>What's in the repo</h2>
   <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
-    <div class="card"><h3>SKILL.md</h3><p>The core skill file. Defines all 4 audit modes, tool call budgets, scoring formula, batch workflow, and Visualizer report templates.</p></div>
+    <div class="card"><h3>SKILL.md</h3><p>The core skill file. Defines all 5 modes, tool call budgets, scoring formula, batch workflow, and Visualizer report templates.</p></div>
     <div class="card"><h3>axe-core-scripts.md</h3><p>Ready-to-use JavaScript snippets: the combined batch audit script, quick scan script, violation detail extraction, color contrast extraction.</p></div>
+    <div class="card"><h3>government-playbook.md</h3><p>For public entities: which deadline applies, service-first page lists, vendor and document inventories, owners, priorities, and report outlines.</p></div>
+    <div class="card"><h3>legal-and-standards.md</h3><p>ADA Title II and Section 504 dates and exceptions, WCAG 2.2 and 3.0 status, and links to official sources.</p></div>
     <div class="card"><h3>wcag-quick-ref.md</h3><p>Concise mapping of the most commonly violated WCAG criteria, their requirements, and typical fix patterns for government sites.</p></div>
   </div>
 </div>

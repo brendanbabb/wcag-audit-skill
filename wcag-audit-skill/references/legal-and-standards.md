@@ -42,6 +42,29 @@ them must conform):
 When an audit finds issues in content that may fall under an exception, flag it as
 "possible exception: verify" rather than dropping it.
 
+**Other provisions that are legal judgments, not audit findings** (flag the
+question, leave the answer to the entity's attorney):
+- **Conforming alternate versions** (a separate accessible copy) are allowed only
+  when technical or legal limitations make it impossible to fix the content itself.
+  A text-only or "accessible version" link does not excuse an inaccessible main page.
+- **Fundamental alteration or undue burden**: the entity must still give access some
+  other way to the greatest extent possible.
+- **Minimal impact**: technical nonconformance may be excused only if the entity can
+  show it does not affect people's ability to use the content with substantially
+  equivalent ease.
+- **Third-party vendors**: content a vendor provides for the entity under a contract
+  is the entity's responsibility. The third-party exception covers only content
+  posted by members of the public and others not acting for the entity.
+
+**Population** for the compliance date is the entity's 2020 Census population, or
+its parent government's if it has none. See `government-playbook.md` section 1.
+
+### State laws
+
+Some states have their own digital accessibility laws that are already in force or
+go further (for example Colorado's HB21-1110, which covers state and local
+government). See `government-playbook.md` section 9.
+
 ### Section 504: recipients of HHS funding (HHS rule, May 2024)
 
 - **Technical standard:** WCAG 2.1 Level A and AA.
@@ -88,6 +111,9 @@ minimum in the U.S. rules above is 2.1 AA.
 
 - ADA Title II web rule and updates: https://www.ada.gov/title-ii-web-rule/
 - ADA.gov first steps for the web rule: https://www.ada.gov/resources/web-rule-first-steps/
+- ADA.gov fact sheet: https://www.ada.gov/resources/2024-03-08-web-rule/
+- ADA.gov small entity compliance guide: https://www.ada.gov/resources/small-entity-compliance-guide/
+- DOJ 2026 interim final rule (PDF): https://www.ada.gov/assets/pdfs/2026-ifr.pdf
 - DOJ extension (Federal Register, Apr 20, 2026): https://www.federalregister.gov/documents/2026/04/20/2026-07663/extension-of-compliance-dates-for-nondiscrimination-on-the-basis-of-disability-accessibility-of-web
 - HHS Section 504 extension (Federal Register, May 11, 2026): https://www.federalregister.gov/documents/2026/05/11/2026-09266/extension-of-compliance-dates-for-nondiscrimination-on-the-basis-of-disability-accessibility-of-web
 - WCAG 2.2 quick reference: https://www.w3.org/WAI/WCAG22/quickref/
