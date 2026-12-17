@@ -353,7 +353,8 @@ Always note these limitations:
 - Accessibility overlay widgets (UserWay, accessiBe, AudioEye and similar) show up
   in `gov.widgetHosts`. Note their presence neutrally; findings are for the page's
   own code and an overlay does not change them.
-- Revize sites (seen on muni.org, Dec 2026): the skip link targets `#rz-content-wrap`;
+- Revize sites (seen on muni.org, Dec 2026): the skip link targets `#rz-content-wrap`
+  (on interior pages its href is the page path plus the hash, not a bare `#id`);
   the home page may have no `<h1>` (first heading is a hidden "Main Menu" `<h5>`);
   footer links sit outside landmarks; a UserWay widget and a Revize chatbot iframe
   are loaded; tiny-slider (`tns`) carousels put `aria-label`

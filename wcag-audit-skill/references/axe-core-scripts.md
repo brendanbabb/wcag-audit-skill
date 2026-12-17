@@ -95,9 +95,11 @@ combined results as JSON. Use this for every page in batch mode.
       h1: levels.includes(1),
       headings: levels.join(''),
       headingSkips: levels.filter((l, i) => i > 0 && l - levels[i - 1] > 1).length,
-      skipLink: q('a[href^="#"]').slice(0, 5).some(a => /skip/i.test(name(a))
-        && a.getAttribute('href').length > 1
-        && !!document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)))),
+      // any early link that says "skip" and points to an id on this page; the href may be
+      // "#main" or "path/page.php#main" (Revize interior pages use the second form)
+      skipLink: links.slice(0, 8).some(a => /skip/i.test(name(a)) && a.hash.length > 1
+        && a.pathname === location.pathname
+        && !!document.getElementById(decodeURIComponent(a.hash.slice(1)))),
       mainLandmark: !!document.querySelector('main, [role="main"]'),
       navCount: q('nav, [role="navigation"]').length,
       navsLabeled: q('nav, [role="navigation"]')
@@ -233,9 +235,11 @@ it needs no `await`.
       h1: levels.includes(1),
       headings: levels.join(''),
       headingSkips: levels.filter((l, i) => i > 0 && l - levels[i - 1] > 1).length,
-      skipLink: q('a[href^="#"]').slice(0, 5).some(a => /skip/i.test(name(a))
-        && a.getAttribute('href').length > 1
-        && !!document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)))),
+      // any early link that says "skip" and points to an id on this page; the href may be
+      // "#main" or "path/page.php#main" (Revize interior pages use the second form)
+      skipLink: links.slice(0, 8).some(a => /skip/i.test(name(a)) && a.hash.length > 1
+        && a.pathname === location.pathname
+        && !!document.getElementById(decodeURIComponent(a.hash.slice(1)))),
       mainLandmark: !!document.querySelector('main, [role="main"]'),
       navCount: q('nav, [role="navigation"]').length,
       navsLabeled: q('nav, [role="navigation"]')
@@ -561,10 +565,10 @@ const checks = {};
 checks.htmlLang = document.documentElement.getAttribute('lang');
 checks.headings = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
   .map(h => h.tagName + ': ' + h.textContent.trim().substring(0, 60));
-checks.skipLink = Array.from(document.querySelectorAll('a[href^="#"]')).slice(0, 5)
-  .filter(a => /skip/i.test(a.textContent + (a.getAttribute('aria-label') || '')))
-  .map(a => a.textContent.trim() + ' -> ' + a.getAttribute('href') + ' (target ' +
-    (document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1))) ? 'exists' : 'MISSING') + ')');
+checks.skipLink = Array.from(document.querySelectorAll('a[href]')).slice(0, 8)
+  .filter(a => /skip/i.test(a.textContent + (a.getAttribute('aria-label') || '')) && a.hash.length > 1)
+  .map(a => a.textContent.trim() + ' -> ' + a.hash + ' (target ' +
+    (document.getElementById(decodeURIComponent(a.hash.slice(1))) ? 'exists' : 'MISSING') + ')');
 checks.mainLandmark = !!document.querySelector('main, [role="main"]');
 checks.navCount = document.querySelectorAll('nav, [role="navigation"]').length;
 checks.navsWithLabels = Array.from(document.querySelectorAll('nav, [role="navigation"]'))
@@ -672,6 +676,14 @@ If `manual.gov.widgetHosts` shows an overlay (UserWay, accessiBe, AudioEye,
 EqualWeb and similar), say so neutrally in the report: the audit tests the page's own
 code, the DOJ rule measures conformance to WCAG 2.1 AA, and an overlay does not
 change the findings above. Do not test with the overlay's modes switched on.
+
+### Auditing many same-site pages in one call
+On a site that lets its own pages be framed (muni.org does), a batch can run without
+navigating: from one page, load each same-origin URL in an off-screen 1366 px wide
+iframe, run the combined script inside it with `frame.contentWindow.eval(...)`, then
+narrow the frame to 320 px to measure reflow. Start the loop without `await`, keep
+results on `window.__batch`, and poll it. Ten pages took three tool calls this way.
+Return hosts and paths only: output containing query strings is blocked.
 
 ### Large pages with mega-menus
 Government sites with mega-menus produce very large axe results. The combined script
